@@ -21,14 +21,14 @@ This reference architecture treats that question as a runtime systems problem.
 
 It separates the lifecycle of a consequence-bearing AI action into distinct architectural stages:
 
-1. **Intelligence** — reasoning, retrieval, planning, memory, and action proposal.
+1. **Proposed Action** — the structured consequence-bearing action produced by the intelligence plane for governance.
 2. **Admissibility** — determining whether the proposed action is permitted under the current governance state.
 3. **Binding** — converting an admissibility decision into a bounded authorization for one exact action, resource, executor, and validated state.
 4. **Continuity** — determining whether the conditions that justified the authorization still hold at the consequence boundary.
 5. **Enforcement** — ensuring that consequence-bearing execution can occur only through a valid governance decision.
 6. **Route Closure** — establishing that alternate paths cannot bypass equivalent governance enforcement.
 7. **Execution** — creating the intended enterprise consequence.
-8. **Provenance** — preserving enough evidence to reconstruct why the action was permitted, how it was executed, and what outcome followed.
+8. **Decision Provenance** — preserving enough evidence to reconstruct why the action was permitted, how it was executed, and what outcome followed.
 
 The architecture is deliberately vendor-neutral. It is intended to be expressed through explicit data contracts, state transitions, invariants, enforcement mechanisms, and executable tests.
 
