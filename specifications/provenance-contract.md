@@ -2782,13 +2782,9 @@ C14 — Decision-to-Execution Linkage
 C15 — Provenance Integrity
 ```
 
-With this contract complete, the formal contract layer is ready to support the end-to-end reference scenario.
+With this contract complete, the formal contract layer supports the existing end-to-end bank-transfer reference scenario.
 
-The next planned artifact is:
-
-```text
-examples/bank-transfer/README.md
-```
+The next engineering phase is the executable reference implementation, invariant tests, and implementation evidence.
 
 ---
 

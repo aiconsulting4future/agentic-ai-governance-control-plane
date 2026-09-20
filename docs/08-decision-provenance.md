@@ -988,7 +988,7 @@ The resulting architectural principle is:
 
 This completes the core reference architecture.
 
-The next phase is implementation: expressing these architectural claims as contracts, invariants, tests, and a concrete bank-transfer reference scenario.
+The next phase is executable implementation: expressing the existing architecture and specifications as a reference runtime, invariant tests, and implementation evidence.
 
 
 

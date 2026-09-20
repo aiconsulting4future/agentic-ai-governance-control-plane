@@ -294,7 +294,8 @@ Where public acknowledgement is later appropriate, it should be separated from t
 ## Status
 
 **v0.1 peer review:** Consolidated  
-**v0.1.1 clarification requirements:** Next  
+**v0.1.1 clarification changes:** Applied  
+**Final release verification:** Pending  
 **Executable implementation:** Planned
 
 See:
