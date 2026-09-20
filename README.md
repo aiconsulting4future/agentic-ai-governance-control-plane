@@ -912,91 +912,34 @@ Decision Provenance
 
 # What Comes Next
 
-The architecture, invariants, contracts, and bank-transfer specification are now complete.
+The architecture, normative specifications, C1–C15 invariant definitions, and bank-transfer reference scenario are now complete as design artifacts.
 
-The next transition is:
+The next engineering transition is:
 
 ```text
-Reference Architecture          ✓
+Reference Architecture          COMPLETE
         ↓
-Architectural Invariants        ✓
+Normative Specifications        COMPLETE
         ↓
-Formal Contracts                ✓
+C1–C15 Invariants               SPECIFIED
         ↓
-Bank-Transfer Specification     ✓
+Bank-Transfer Reference Scenario
+                                SPECIFIED
         ↓
-LinkedIn Capstone               NEXT
-        ↓
-Reference Implementation
+Reference Implementation        NEXT
         ↓
 Executable Invariant Tests
+        ↓
+Implementation Evidence
+        ↓
+Route Closure Evidence
+        ↓
+Independent Examination
 ```
 
-The implementation phase will focus on expressing the existing claims in software rather than expanding the conceptual architecture.
+The implementation phase will focus on expressing the existing claims in software, executable tests, and implementation evidence rather than expanding the conceptual architecture.
 
 The objective remains:
-
-> **From describing how governed Agentic AI should work to demonstrating that the control properties can actually be enforced.**
-
----
-
-# Authorization must be exact
-
-```text
-Approved(a) ≠ Approved(a')
-```
-
-when the material action changes.
-
-### Governance must survive to consequence
-
-```text
-Decision
-   ↓
-Binding
-   ↓
-Continuity
-   ↓
-Enforcement
-```
-
-### One governed path is not enough
-
-```text
-Governed Primary Route
-        ≠
-Governed System
-```
-
-### Accountability requires lineage
-
-```text
-Logs
-   ≠
-Decision Provenance
-```
-
----
-
-# What Comes Next
-
-The architecture now needs to earn its claims through implementation.
-
-The next engineering work will focus on:
-
-```text
-1. Architectural invariant specification
-2. Action contract
-3. Governance-state models
-4. Execution authorization
-5. Continuity evaluation
-6. Enforcement interface
-7. Provenance receipt
-8. Automated invariant tests
-9. End-to-end bank-transfer reference implementation
-```
-
-The important transition is:
 
 > **From describing how governed Agentic AI should work to demonstrating that the control properties can actually be enforced.**
 
