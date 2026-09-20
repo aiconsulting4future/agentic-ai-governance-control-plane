@@ -3,7 +3,7 @@
 ## The Agentic AI Governance Control Plane
 
 **Version:** v0.1  
-**Status:** Draft Specification  
+**Status:** Complete Specification  
 **Specification Type:** Proposed Action Data Contract
 
 ---
@@ -1322,13 +1322,16 @@ The next specification is:
 # 30. Specification Status
 
 ```text
-Reference Architecture v0.1       COMPLETE
-Architectural Invariants C1–C15   COMPLETE
-Action Contract v0.1              COMPLETE
-Execution Authorization           NEXT
-Governance State Models            PLANNED
-Bank-Transfer Demonstrator         PLANNED
-Executable Tests                   PLANNED
+Reference Architecture v0.1         COMPLETE
+Normative Specifications v0.1       COMPLETE
+Architectural Invariants C1–C15     SPECIFIED
+Bank-Transfer Reference Scenario    SPECIFIED
+Reference Implementation            PLANNED
+Executable Invariant Tests          PLANNED
+Implementation Evidence             NOT YET PRODUCED
+Invariant Proof                     NOT YET COMPLETE
+Route Closure Proof                 NOT YET COMPLETE
+Independent Examination             NOT YET PERFORMED
 ```
 
 This document is the canonical action-contract specification for **The Agentic AI Governance Control Plane v0.1**.

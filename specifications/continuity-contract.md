@@ -2122,15 +2122,16 @@ enforcement-contract.md
 ## 56. Specification Status
 
 ```text
-Reference Architecture v0.1       COMPLETE
-Architectural Invariants C1–C15   COMPLETE
-Action Contract v0.1              COMPLETE
-Execution Authorization v0.1      COMPLETE
-Continuity Contract v0.1          COMPLETE
-Enforcement Contract              NEXT
-Provenance Contract               PLANNED
-Bank-Transfer Specification       PLANNED
-Executable Tests                  PLANNED
+Reference Architecture v0.1         COMPLETE
+Normative Specifications v0.1       COMPLETE
+Architectural Invariants C1–C15     SPECIFIED
+Bank-Transfer Reference Scenario    SPECIFIED
+Reference Implementation            PLANNED
+Executable Invariant Tests          PLANNED
+Implementation Evidence             NOT YET PRODUCED
+Invariant Proof                     NOT YET COMPLETE
+Route Closure Proof                 NOT YET COMPLETE
+Independent Examination             NOT YET PERFORMED
 ```
 
 This document is the canonical continuity specification for **The Agentic AI Governance Control Plane v0.1**.
