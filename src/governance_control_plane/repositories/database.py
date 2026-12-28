@@ -1,7 +1,7 @@
-"""SQLite persistence for M1; no protected business mutation exists yet."""
+"""SQLite persistence for M2; no protected business mutation exists yet."""
 from pathlib import Path
 
-from sqlalchemy import Text, String, create_engine, event
+from sqlalchemy import Boolean, ForeignKey, Integer, Text, String, UniqueConstraint, create_engine, event
 from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -13,6 +13,26 @@ class Base(DeclarativeBase):
 class ActionRecord(Base):
     __tablename__ = "actions"
     action_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    action_hash: Mapped[str] = mapped_column(String(71), nullable=False)
+    payload_json: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+
+class GovernanceStateRecord(Base):
+    __tablename__ = "governance_state"
+    __table_args__ = (UniqueConstraint("subject_key", "dimension", "authoritative", "version"),)
+    record_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    subject_key: Mapped[str] = mapped_column(String(71), nullable=False, index=True)
+    dimension: Mapped[str] = mapped_column(String(32), nullable=False)
+    authoritative: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    payload_json: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class DecisionRecord(Base):
+    __tablename__ = "decisions"
+    decision_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    action_id: Mapped[str] = mapped_column(ForeignKey("actions.action_id"), nullable=False, index=True)
     action_hash: Mapped[str] = mapped_column(String(71), nullable=False)
     payload_json: Mapped[str] = mapped_column(Text, nullable=False)
 

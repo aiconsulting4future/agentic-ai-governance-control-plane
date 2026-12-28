@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "governance-control-plane"
-version = "0.2.0.dev1"
+version = "0.2.0.dev2"
 description = "Native reference runtime for the Agentic AI Governance Control Plane"
 requires-python = ">=3.12"
 dependencies = [

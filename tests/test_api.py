@@ -13,8 +13,8 @@ from governance_control_plane.security.canonicalization import action_hash
 def test_health_and_initialization(tmp_path):
     db = tmp_path / "nested" / "runtime.db"
     with TestClient(create_app(f"sqlite:///{db}")) as client:
-        assert client.get("/health").json() == {"status": "ok", "milestone": "M1"}
-        assert inspect(client.app.state.engine).get_table_names() == ["actions"]
+        assert client.get("/health").json() == {"status": "ok", "milestone": "M2"}
+        assert inspect(client.app.state.engine).get_table_names() == ["actions", "decisions", "governance_state"]
         assert db.is_file()
 
 
@@ -68,7 +68,7 @@ def test_duplicate_json_key_rejected(tmp_path):
             assert session.scalars(select(ActionRecord)).all() == []
 
 
-def test_no_execution_endpoint_in_m1(tmp_path):
+def test_no_execution_endpoint_in_m2(tmp_path):
     with TestClient(create_app(f"sqlite:///{tmp_path / 'runtime.db'}")) as client:
         assert client.post("/authorizations/anything/execute", json={}).status_code == 404
-        assert set(client.get("/openapi.json").json()["paths"]) == {"/health", "/actions"}
+        assert set(client.get("/openapi.json").json()["paths"]) == {"/health", "/actions", "/actions/{action_id}/admissibility"}
