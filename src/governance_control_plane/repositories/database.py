@@ -1,4 +1,4 @@
-"""SQLite persistence for M2; no protected business mutation exists yet."""
+"""SQLite persistence for M3; no protected business mutation exists yet."""
 from pathlib import Path
 
 from sqlalchemy import Boolean, ForeignKey, Integer, Text, String, UniqueConstraint, create_engine, event
@@ -35,6 +35,27 @@ class DecisionRecord(Base):
     action_id: Mapped[str] = mapped_column(ForeignKey("actions.action_id"), nullable=False, index=True)
     action_hash: Mapped[str] = mapped_column(String(71), nullable=False)
     payload_json: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+
+class AuthorizationRecord(Base):
+    __tablename__ = "authorizations"
+    authorization_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    # Conservative native profile: at most one bound artifact per immutable action
+    # and decision. Repeat binding does not mint additional authorizations.
+    decision_id: Mapped[str] = mapped_column(ForeignKey("decisions.decision_id"), unique=True, nullable=False)
+    action_id: Mapped[str] = mapped_column(ForeignKey("actions.action_id"), unique=True, nullable=False)
+    nonce: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    payload_json: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class AuthorizationConsumptionRecord(Base):
+    __tablename__ = "authorization_consumption"
+    authorization_id: Mapped[str] = mapped_column(ForeignKey("authorizations.authorization_id"), primary_key=True)
+    consumed: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    # UTC ISO strings; commit-side mutation/atomic consumption belongs to M5.
+    consumed_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    execution_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
 
 def create_database(database_url: str) -> Engine:

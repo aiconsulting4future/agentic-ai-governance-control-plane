@@ -1,11 +1,11 @@
-# Native Reference Runtime — M2: Governance State and Admissibility
+# Native Reference Runtime — M3: Binding and Execution Authorization
 
 **Status:** Development milestone; not an end-to-end governance implementation.
 **Architecture baseline:** `v0.1.1`; requirements commit `60b390d7475746cbd5b961fea9a054cdf5d32fbf`.
-**Implementation baseline:** M1 (commit `2e4e79c`, as reported in the repository screenshot).
-**Package version:** `0.2.0.dev2` (development version, not a release tag).
+**Implementation baseline:** M2 (commit `9efbda3`, per verified push log).
+**Package version:** `0.2.0.dev3` (development version, not a release tag).
 
-The native runtime follows the [Implementation Requirements](implementation-requirements-v0.1.md), [Action Contract](../specifications/action-contract.md), [Runtime Admissibility](../docs/03-runtime-admissibility.md), and [Bank-Transfer Scenario](../examples/bank-transfer/README.md). No architecture/specification documents are replaced.
+The native runtime follows the [Implementation Requirements](implementation-requirements-v0.1.md), [Action Contract](../specifications/action-contract.md), [Runtime Admissibility](../docs/03-runtime-admissibility.md), [Binding](../docs/04-binding.md), [Execution Authorization Contract](../specifications/execution-authorization.md), and [Bank-Transfer Scenario](../examples/bank-transfer/README.md). No architecture/specification documents are replaced.
 
 ## Run locally
 
@@ -18,9 +18,9 @@ python -m pip install -e '.[test]'
 python -m pytest -q
 ```
 
-An existing M1 virtual environment may be reused. Existing M1 action rows and hashes remain unchanged; SQLAlchemy creates the two new tables automatically. No destructive migration is required.
+Reuse the existing M2 virtual environment if present. Existing action, governance-state and decision rows remain unchanged; SQLAlchemy creates the two new M3 tables automatically. No destructive migration is required.
 
-### Start API without governance state
+### Start the API for the M1/M2 endpoints (binding requires a key)
 
 ```bash
 python -m uvicorn governance_control_plane.api.app:app --host 127.0.0.1 --port 8000
@@ -28,10 +28,11 @@ python -m uvicorn governance_control_plane.api.app:app --host 127.0.0.1 --port 8
 
 The default database is `instance/governance.db` (ignored by Git). Configure `GCP_DATABASE_URL` to select a different file-backed SQLite database. This is a local demonstration without authentication; **do not expose the service beyond localhost**.
 
-- `GET /health` — M2 database-backed health check.
+- `GET /health` — M3 database-backed health check.
 - `GET /docs` — Swagger.
 - `POST /actions` — structural validation and immutable registration.
 - `POST /actions/{action_id}/admissibility` — resolve current state and persist a new historical decision. No request body. All four evaluated outcomes return HTTP 201 because a decision record is created, not because an action is approved.
+- `POST /decisions/{decision_id}/bind` — issue or return a bounded signed authorization for an eligible decision. No request body.
 
 Register the canonical action in a second terminal using the activated virtual environment:
 
@@ -123,12 +124,85 @@ The frozen architecture uses `DENY` (not `BLOCK` as an admissibility effect). A 
 
 Each decision stores action ID/hash, effect, evaluation timestamp, governance-state references (IDs, versions, source and freshness metadata), policy, authority principal/basis, intended executor, risk, approval, per-gate results and machine-readable reason codes. Historical decisions and state records are retained. Missing/unusable state yields auditable reason codes; unavailable storage or corrupted stored actions yield errors and do not emit an ALLOW.
 
-SQLite `BEGIN IMMEDIATE` serializes publication with state resolution and decision persistence in the local database. This is not the protected commit boundary described in the architecture. No execution authorization, execution, payment, route reporting or protected mutation endpoint exists yet.
+SQLite `BEGIN IMMEDIATE` serializes publication with state resolution and decision persistence in the local database. This is not the protected commit boundary described in the architecture. M3 adds bounded authorization issuance, but there is no continuity, execution, payment, route reporting or protected mutation endpoint.
+
+## M3 binding mechanism
+
+```text
+Persisted ALLOW decision + exact registered action
+  → reload decision and action, verify linkage and hash
+  → re-evaluate the same current authoritative state under BEGIN IMMEDIATE
+  → require current ALLOW and identical decision/governance references
+  → verify that those records also supported the recorded decision time
+  → bind action, resource, roles, governance-state references and content digests
+  → bind policy, risk, approval, expiry and single-use nonce
+  → HMAC-SHA256 integrity proof
+  → persist authorization and UNUSED replay record in one transaction
+  → BOUND candidate (not continuity or execution)
+```
+
+A historical ALLOW cannot be bound after authority becomes stale or is revoked. Even a new current ALLOW relying on different state references requires a new decision rather than silently reusing an old decision.
+
+### Authorization contract
+
+The native `schema_version: 0.1` object preserves:
+
+- generated authorization ID (canonical regression fixture `AUTHZ-7F92`), action ID/hash, originating decision ID and decision content digest;
+- requesting actor (`Treasury-Agent-01`), independently governed authority principal (`Treasury-Manager-17`) and basis (`TREASURY-MANDATE-01`), issuance service (`Governance-Binding-Service-Prod`), and intended executor (`Payments-Service-Prod`);
+- resource type/ID, tenant and environment;
+- all eleven governance state references (snapshot, version, metadata, record ID and SHA-256 content digest), policy ID/version, HIGH risk, and action-specific approval with approving identity, authority basis, timestamp, and expiry;
+- issued_at, expires_at, single_use with random 256-bit nonce, algorithm, local key fingerprint and HMAC signature.
+
+The secret is required for issuance. The canonical HMAC representation uses sorted compact JSON with ASCII escaping and a domain separator, plus algorithm and key identity. Only the signature is omitted from the signed material. The M1 canonical action hash is unchanged. HMAC is symmetric-key integrity, not a public-key signature or independently verifiable attestation.
+
+### Signing configuration (local only)
+
+Set a fresh random 32-byte hex key in the shell **before** starting Uvicorn:
+
+```bash
+export GCP_INTEGRITY_SECRET="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+```
+
+Never commit or share the key. Use the same key across a server restart if verifying an existing authorization; changing it invalidates verification of old artifacts. The runtime reads the configuration on startup. No key is written to the database. If the key is absent/invalid or a supplied TTL is invalid (TTL absent defaults to 120s), the binding endpoint fails closed with HTTP 503 `INTEGRITY_SETUP_FAILURE`; M1/M2 endpoints remain usable. Optional `GCP_AUTHORIZATION_TTL_SECONDS` is an integer from 1 to 300 inclusive.
+
+The default TTL is 120 seconds, capped by bound records' explicit expiration and approval's freshness deadline. Each authorization is valid for static time checks at `issued_at <= now < expires_at`. Authority freshness remains an independent current-state condition; a cryptographically valid unexpired authorization may still be inadmissible. All time is UTC from the injectable runtime clock. Distributed trusted time and key rotation protocols are not implemented.
+
+### Test M3 over HTTP
+
+Use a NEW isolated demo database instead of your previously seeded M2 database. If the following demo path already exists, choose another filename in both terminals. Do not delete your existing database.
+
+**Terminal 1**, repository root, virtual environment active, stop prior server on port 8000:
+
+```bash
+source .venv/bin/activate
+export GCP_DATABASE_URL="sqlite:///instance/m3-demo.db"
+export GCP_INTEGRITY_SECRET="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+python -m uvicorn governance_control_plane.api.app:app --host 127.0.0.1 --port 8000
+```
+
+**Terminal 2**, repository root:
+
+```bash
+source .venv/bin/activate
+python -m governance_control_plane.scenarios.binding_demo --database-url sqlite:///instance/m3-demo.db
+```
+
+The opt-in smoke test calls the real local API, registers the action, gets HOLD before seeding, checks the database matches the server, seeds simulated state once, gets ALLOW, binds, and repeats the bind. Expected: HTTP 201 on issuance, HTTP 200 on repeat with the exact same artifact. It prints the decision/authorization IDs and expiry; no real payment is performed. For manual testing use Swagger (http://127.0.0.1:8000/docs). To evaluate manually, seed via `python -m governance_control_plane.scenarios.governance_fixture --seed-demo --database-url sqlite:///instance/m3-demo.db` instead of running the smoke test, then evaluate ACT-2041 and paste the returned decision ID into the bind endpoint **within 60 seconds of seeding**. The endpoint expects no JSON body.
+
+### Persistence and replay semantics
+
+Two added tables: `authorizations` (immutable payload; unique decision, action and nonce) and `authorization_consumption` (initially consumed=false, consumed_at=null, execution_id=null). The transaction creates both or neither. In this deliberately conservative M3 profile, one immutable action can have at most one authorization, including after expiry. The same still-eligible decision returns the existing unchanged artifact while valid and unconsumed. A different decision for an already-bound action is rejected. A new action ID would require a new exact-action evaluation and approval; automatic renewal/reissuance is deliberately not implemented.
+
+The internal `verify_bound_authorization` routine checks stored authorization integrity and key/issuer, decision linkage/content, exact action and resource, supplied executor identity from a future trusted execution context, the exclusive expiry bound, unused replay state, and historical state content digests. A successful static check does **not** establish current legitimacy. No public validation, continuation, consumption or execution endpoint is exposed. Atomic consumption with consequence is a later M5 obligation; uniqueness and simulated consumed-state tests are not proof of C6 under actual mutation.
+
+### Binding failures
+
+Non-ALLOW decisions and stale/changed state return HTTP 409 with machine-readable detail (e.g., `DECISION_NOT_ALLOW`, `DECISION_NO_LONGER_ADMISSIBLE`, `DECISION_STATE_CHANGED`); unknown IDs return 404. Caller-supplied bind body returns 422. Missing integrity setup or unavailable persistence returns 503. Static proof checks include `INTEGRITY_INVALID`, `ACTION_MISMATCH`, `RESOURCE_MISMATCH`, `EXECUTOR_MISMATCH`, `AUTHORIZATION_EXPIRED`, `AUTHORIZATION_CONSUMED`, and `REPLAY_STATE_UNRESOLVED`. No rejected or partial artifact is returned.
 
 ## Evidence and limitations
 
-M1 regression tests remain; M2 tests exercise all 11 missing dimensions, decision precedence, current versus cached authority, revision/revocation, expiry, future state, invalid/mismatched evidence, actor/tenant/environment isolation, exact-action approval and approval assumptions, policy revision, decision persistence, API body injection and no execution route. Run `python -m pytest -q` to reproduce. The API dependency warning around Starlette/httpx may occur with newer dependencies; it is tracked, not hidden.
+M1 and M2 regression tests remain. M3 adds tests for exact binding, references and approval, non-ALLOW rejection, stale and changed state, deterministic historical linkage, key and integrity errors, action/resource/executor substitution, the expiry boundary, consumed-state rejection, duplicate/concurrent issuance, rollback, HTTP body injection and persistence. Reproduce with `python -m pytest -q`. Starlette/httpx may still emit the known test-client deprecation warning; it is tracked rather than hidden.
 
-This is evidence for the foundation and admissibility logic (including **partial C2** evaluation behavior), not conformance to C1–C15. There is no independently verified external state, authentication, root-of-trust proof, distributed freshness, tamper-evident decision ledger, binding, continuity or enforcement. Direct database access and arbitrary trusted Python code are outside the local application boundary. The lack of an exposed execution route is not proof of global route closure.
+This is local first-party implementation evidence for M1–M3, including partial C2–C5 behavior at the binding/static proof level and replay-state groundwork for C6, not complete conformance. The authoritative state is simulated and only trusted in the local operator boundary. There is no real identity/executor authentication, external attestation, root-of-trust proof, distributed freshness, independent tamper-evident decision ledger, continuity, enforcement, atomic consumption with consequence, or route closure. Direct database access and arbitrary trusted Python execution are outside this boundary. Binding adds content digests at issuance; it cannot independently attest historical M2 rows before issuance.
 
-Next: M3 Binding / Execution Authorization. It must resolve the stored decision, check exact action and current applicable governance state—including whether the historical decision is still eligible—and issue a bounded integrity-protected artifact. It must not trust a historical ALLOW alone.
+Next: M4 Continuity Engine. Re-establish current authority basis and all applicable state at evaluation time; static authorization verification alone is insufficient.

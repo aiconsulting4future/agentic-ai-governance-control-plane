@@ -287,7 +287,8 @@ def test_demo_seed_never_resets_existing_state(tmp_path):
         engine.dispose()
 
 
-def test_http_caller_cannot_inject_state_or_execution(runtime):
+def test_http_caller_cannot_inject_state_or_execution(runtime, monkeypatch):
+    monkeypatch.delenv("GCP_INTEGRITY_SECRET", raising=False)
     engine, action, records = runtime
     with TestClient(create_app(str(engine.url), clock=lambda: NOW)) as client:
         path = f"/actions/{action.action_id}/admissibility"
@@ -298,7 +299,7 @@ def test_http_caller_cannot_inject_state_or_execution(runtime):
         publish(engine, records)
         result = client.post(path)
         assert result.status_code == 201 and result.json()["decision_effect"] == "ALLOW"
-        assert client.post("/decisions/" + result.json()["decision_id"] + "/bind").status_code == 404
+        assert client.post("/decisions/" + result.json()["decision_id"] + "/bind").status_code == 503
         assert client.post("/authorizations/AUTHZ-7F92/execute").status_code == 404
 
 

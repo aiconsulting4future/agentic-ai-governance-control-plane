@@ -1,4 +1,4 @@
-"""M2 local API: proposal registration and deterministic admissibility."""
+"""M3 local API: proposal, admissibility and bounded authorization."""
 from contextlib import asynccontextmanager
 import json
 import os
@@ -10,6 +10,9 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from governance_control_plane.models.action import ActionContract
+from governance_control_plane.models.authorization import ExecutionAuthorization
+from governance_control_plane.security.integrity import BindingConfig, IntegrityConfigurationError
+from governance_control_plane.services.binding import BindingFailure, bind_decision
 from governance_control_plane.models.governance import Decision
 from governance_control_plane.services.admissibility import ActionNotFound, StoredActionInvalid, evaluate_action
 from governance_control_plane.services.clock import Clock, utc_now
@@ -44,24 +47,29 @@ class ActionRegistration(BaseModel):
     created: bool
 
 
-def create_app(database_url: str | None = None, *, clock: Clock = utc_now) -> FastAPI:
+def create_app(database_url: str | None = None, *, clock: Clock = utc_now, binding_config: BindingConfig | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         engine = create_database(database_url or os.environ.get("GCP_DATABASE_URL", "sqlite:///instance/governance.db"))
         try:
             initialize_database(engine)
             app.state.engine = engine
+            try:
+                app.state.binding_config = binding_config or BindingConfig.from_environment()
+            except IntegrityConfigurationError:
+                # Keep M1/M2 endpoints usable; binding fails closed without a key.
+                app.state.binding_config = None
             yield
         finally:
             engine.dispose()
 
-    application = FastAPI(title="Agentic AI Governance Control Plane — M2", version="0.2.0.dev2", lifespan=lifespan)
+    application = FastAPI(title="Agentic AI Governance Control Plane — M3", version="0.2.0.dev3", lifespan=lifespan)
 
     @application.get("/health")
     def health(request: Request):
         with request.app.state.engine.connect() as connection:
             connection.execute(text("SELECT 1"))
-        return {"status": "ok", "milestone": "M2"}
+        return {"status": "ok", "milestone": "M3"}
 
     @application.post("/actions", status_code=201, response_model=ActionRegistration,
                       dependencies=[Depends(reject_ambiguous_json)])
@@ -90,6 +98,26 @@ def create_app(database_url: str | None = None, *, clock: Clock = utc_now) -> Fa
             raise HTTPException(status_code=409, detail="STORED_ACTION_INVALID") from exc
         except SQLAlchemyError as exc:
             raise HTTPException(status_code=503, detail="GOVERNANCE_STATE_UNAVAILABLE") from exc
+
+    async def reject_binding_body(request: Request) -> None:
+        if await request.body():
+            raise HTTPException(status_code=422, detail="BINDING_INPUT_MUST_BE_RESOLVED_SERVER_SIDE")
+
+    @application.post("/decisions/{decision_id}/bind", status_code=201, response_model=ExecutionAuthorization,
+                      dependencies=[Depends(reject_binding_body)])
+    def bind(decision_id: str, request: Request, response: Response):
+        config = request.app.state.binding_config
+        if config is None:
+            raise HTTPException(status_code=503, detail="INTEGRITY_SETUP_FAILURE")
+        try:
+            authorization, created = bind_decision(request.app.state.engine, decision_id, config, clock=clock)
+        except BindingFailure as exc:
+            raise HTTPException(status_code=exc.status, detail={"code": exc.code, "reason_codes": exc.reason_codes}) from exc
+        except SQLAlchemyError as exc:
+            raise HTTPException(status_code=503, detail="AUTHORIZATION_PERSISTENCE_FAILURE") from exc
+        if not created:
+            response.status_code = 200
+        return authorization
 
     return application
 
