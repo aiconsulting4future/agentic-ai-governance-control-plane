@@ -109,22 +109,14 @@ def _historical_state(session: Session, action: ActionContract, ref: BoundStateR
     return state
 
 
-def verify_bound_authorization(session: Session, authorization_id: str, *, action: ActionContract,
-                               resource: ResourceBinding, executor_id: str, now: datetime,
-                               config: BindingConfig) -> ExecutionAuthorization:
-    """Internal static proof checks only; current governance/commit checks are separate.
-
-    The future trusted execution context must supply executor and resource.
-    A successful return is NOT a continuity result or permission to mutate.
-    """
+def load_integrity_authorization(session: Session, authorization_id: str,
+                                 config: BindingConfig) -> ExecutionAuthorization:
+    """Verify stored artifact shape, HMAC, issuer/key and row linkage only."""
     row = session.get(AuthorizationRecord, authorization_id)
     if row is None:
         raise BindingFailure("AUTHORIZATION_NOT_FOUND", status=404)
     try:
         auth = ExecutionAuthorization.model_validate_json(row.payload_json)
-        action = ActionContract.model_validate_json(action.model_dump_json(by_alias=True))
-        resource = ResourceBinding.model_validate_json(resource.model_dump_json())
-        now = utc_time(now)
     except (ValueError, ValidationError) as exc:
         raise BindingFailure("AUTHORIZATION_INVALID") from exc
     if not verify_integrity(auth, config):
@@ -132,19 +124,12 @@ def verify_bound_authorization(session: Session, authorization_id: str, *, actio
     if (auth.authorization_id != row.authorization_id or auth.decision_id != row.decision_id
             or auth.action_id != row.action_id or auth.usage.nonce != row.nonce):
         raise BindingFailure("AUTHORIZATION_LINK_INVALID")
-    if auth.action_id != action.action_id or auth.action_hash != action_hash(action):
-        raise BindingFailure("ACTION_MISMATCH")
-    if auth.resource != resource or auth.resource != resource_binding(action):
-        raise BindingFailure("RESOURCE_MISMATCH")
-    if auth.executor_id != executor_id:
-        raise BindingFailure("EXECUTOR_MISMATCH")
-    if auth.actor_id != action.actor.actor_id or auth.action_type != action.action_type:
-        raise BindingFailure("ACTION_MISMATCH")
-    if now < auth.issued_at:
-        raise BindingFailure("AUTHORIZATION_NOT_YET_VALID")
-    if now >= auth.expires_at:
-        raise BindingFailure("AUTHORIZATION_EXPIRED")
-    _require_unused(session, authorization_id)
+    return auth
+
+
+def verify_historical_link(session: Session, auth: ExecutionAuthorization,
+                           action: ActionContract) -> dict[str, GovernanceState]:
+    """Verify the signed historical decision, registered action and all bound records."""
     try:
         stored_action = load_action(session, auth.action_id)
         decision = load_decision(session, auth.decision_id)
@@ -167,6 +152,39 @@ def verify_bound_authorization(session: Session, authorization_id: str, *, actio
     historical = {ref.dimension: _historical_state(session, action, ref) for ref in auth.governance_state_refs}
     if _approval_binding(historical["approval"]) != auth.approval:
         raise BindingFailure("APPROVAL_BINDING_INVALID")
+    return historical
+
+
+
+def verify_bound_authorization(session: Session, authorization_id: str, *, action: ActionContract,
+                               resource: ResourceBinding, executor_id: str, now: datetime,
+                               config: BindingConfig) -> ExecutionAuthorization:
+    """Internal static proof checks only; current governance/commit checks are separate.
+
+    The future trusted execution context must supply executor and resource.
+    A successful return is NOT a continuity result or permission to mutate.
+    """
+    auth = load_integrity_authorization(session, authorization_id, config)
+    try:
+        action = ActionContract.model_validate_json(action.model_dump_json(by_alias=True))
+        resource = ResourceBinding.model_validate_json(resource.model_dump_json())
+        now = utc_time(now)
+    except (ValueError, ValidationError) as exc:
+        raise BindingFailure("AUTHORIZATION_INVALID") from exc
+    if auth.action_id != action.action_id or auth.action_hash != action_hash(action):
+        raise BindingFailure("ACTION_MISMATCH")
+    if auth.resource != resource or auth.resource != resource_binding(action):
+        raise BindingFailure("RESOURCE_MISMATCH")
+    if auth.executor_id != executor_id:
+        raise BindingFailure("EXECUTOR_MISMATCH")
+    if auth.actor_id != action.actor.actor_id or auth.action_type != action.action_type:
+        raise BindingFailure("ACTION_MISMATCH")
+    if now < auth.issued_at:
+        raise BindingFailure("AUTHORIZATION_NOT_YET_VALID")
+    if now >= auth.expires_at:
+        raise BindingFailure("AUTHORIZATION_EXPIRED")
+    _require_unused(session, authorization_id)
+    verify_historical_link(session, auth, action)
     return auth
 
 

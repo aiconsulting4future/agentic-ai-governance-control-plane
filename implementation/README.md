@@ -1,11 +1,11 @@
-# Native Reference Runtime — M3: Binding and Execution Authorization
+# Native Reference Runtime — M4: Continuity Engine
 
 **Status:** Development milestone; not an end-to-end governance implementation.
 **Architecture baseline:** `v0.1.1`; requirements commit `60b390d7475746cbd5b961fea9a054cdf5d32fbf`.
-**Implementation baseline:** M2 (commit `9efbda3`, per verified push log).
-**Package version:** `0.2.0.dev3` (development version, not a release tag).
+**Implementation baseline:** M3 (commit `6e13d5e`, per supplied push log).
+**Package version:** `0.2.0.dev4` (development version, not a release tag).
 
-The native runtime follows the [Implementation Requirements](implementation-requirements-v0.1.md), [Action Contract](../specifications/action-contract.md), [Runtime Admissibility](../docs/03-runtime-admissibility.md), [Binding](../docs/04-binding.md), [Execution Authorization Contract](../specifications/execution-authorization.md), and [Bank-Transfer Scenario](../examples/bank-transfer/README.md). No architecture/specification documents are replaced.
+The native runtime follows the [Implementation Requirements](implementation-requirements-v0.1.md), [Action Contract](../specifications/action-contract.md), [Runtime Admissibility](../docs/03-runtime-admissibility.md), [Binding](../docs/04-binding.md), [Execution Authorization Contract](../specifications/execution-authorization.md), [Continuity](../docs/05-continuity.md), [Continuity Contract](../specifications/continuity-contract.md), and [Bank-Transfer Scenario](../examples/bank-transfer/README.md). No architecture/specification documents are replaced.
 
 ## Run locally
 
@@ -18,9 +18,9 @@ python -m pip install -e '.[test]'
 python -m pytest -q
 ```
 
-Reuse the existing M2 virtual environment if present. Existing action, governance-state and decision rows remain unchanged; SQLAlchemy creates the two new M3 tables automatically. No destructive migration is required.
+Reuse the existing M3 virtual environment. Existing action, governance-state, decision, authorization and consumption rows remain unchanged; SQLAlchemy creates the new M4 `continuity_checks` table automatically. No destructive migration is required.
 
-### Start the API for the M1/M2 endpoints (binding requires a key)
+### Start the API (binding and continuity require a key)
 
 ```bash
 python -m uvicorn governance_control_plane.api.app:app --host 127.0.0.1 --port 8000
@@ -28,11 +28,12 @@ python -m uvicorn governance_control_plane.api.app:app --host 127.0.0.1 --port 8
 
 The default database is `instance/governance.db` (ignored by Git). Configure `GCP_DATABASE_URL` to select a different file-backed SQLite database. This is a local demonstration without authentication; **do not expose the service beyond localhost**.
 
-- `GET /health` — M3 database-backed health check.
+- `GET /health` — M4 database-backed health check.
 - `GET /docs` — Swagger.
 - `POST /actions` — structural validation and immutable registration.
 - `POST /actions/{action_id}/admissibility` — resolve current state and persist a new historical decision. No request body. All four evaluated outcomes return HTTP 201 because a decision record is created, not because an action is approved.
 - `POST /decisions/{decision_id}/bind` — issue or return a bounded signed authorization for an eligible decision. No request body.
+- `POST /authorizations/{authorization_id}/continuity` — independently evaluate current legitimacy, append a continuity record and return its result (HTTP 201). No request body.
 
 Register the canonical action in a second terminal using the activated virtual environment:
 
@@ -124,7 +125,7 @@ The frozen architecture uses `DENY` (not `BLOCK` as an admissibility effect). A 
 
 Each decision stores action ID/hash, effect, evaluation timestamp, governance-state references (IDs, versions, source and freshness metadata), policy, authority principal/basis, intended executor, risk, approval, per-gate results and machine-readable reason codes. Historical decisions and state records are retained. Missing/unusable state yields auditable reason codes; unavailable storage or corrupted stored actions yield errors and do not emit an ALLOW.
 
-SQLite `BEGIN IMMEDIATE` serializes publication with state resolution and decision persistence in the local database. This is not the protected commit boundary described in the architecture. M3 adds bounded authorization issuance, but there is no continuity, execution, payment, route reporting or protected mutation endpoint.
+SQLite `BEGIN IMMEDIATE` serializes publication with state resolution and decision persistence in the local database. This is not the protected commit boundary described in the architecture. M3 adds bounded authorization issuance and M4 adds continuity observations, but there is no execution, payment, route reporting or protected mutation endpoint.
 
 ## M3 binding mechanism
 
@@ -193,16 +194,83 @@ The opt-in smoke test calls the real local API, registers the action, gets HOLD 
 
 Two added tables: `authorizations` (immutable payload; unique decision, action and nonce) and `authorization_consumption` (initially consumed=false, consumed_at=null, execution_id=null). The transaction creates both or neither. In this deliberately conservative M3 profile, one immutable action can have at most one authorization, including after expiry. The same still-eligible decision returns the existing unchanged artifact while valid and unconsumed. A different decision for an already-bound action is rejected. A new action ID would require a new exact-action evaluation and approval; automatic renewal/reissuance is deliberately not implemented.
 
-The internal `verify_bound_authorization` routine checks stored authorization integrity and key/issuer, decision linkage/content, exact action and resource, supplied executor identity from a future trusted execution context, the exclusive expiry bound, unused replay state, and historical state content digests. A successful static check does **not** establish current legitimacy. No public validation, continuation, consumption or execution endpoint is exposed. Atomic consumption with consequence is a later M5 obligation; uniqueness and simulated consumed-state tests are not proof of C6 under actual mutation.
+The internal `verify_bound_authorization` routine checks stored authorization integrity and key/issuer, decision linkage/content, exact action and resource, supplied executor identity from a future trusted execution context, the exclusive expiry bound, unused replay state, and historical state content digests. A successful static check does **not** establish current legitimacy. M4 exposes continuity separately; no consumption or execution endpoint is exposed. Atomic consumption with consequence is a later M5 obligation; uniqueness and simulated consumed-state tests are not proof of C6 under actual mutation.
 
 ### Binding failures
 
 Non-ALLOW decisions and stale/changed state return HTTP 409 with machine-readable detail (e.g., `DECISION_NOT_ALLOW`, `DECISION_NO_LONGER_ADMISSIBLE`, `DECISION_STATE_CHANGED`); unknown IDs return 404. Caller-supplied bind body returns 422. Missing integrity setup or unavailable persistence returns 503. Static proof checks include `INTEGRITY_INVALID`, `ACTION_MISMATCH`, `RESOURCE_MISMATCH`, `EXECUTOR_MISMATCH`, `AUTHORIZATION_EXPIRED`, `AUTHORIZATION_CONSUMED`, and `REPLAY_STATE_UNRESOLVED`. No rejected or partial artifact is returned.
 
+## M4 continuity engine
+
+An intact, unexpired, unused authorization can still cease to be legitimate. M4 implements the local treasury continuity profile against the frozen Continuity Contract, rather than treating M3's historical ALLOW or HMAC as continuing permission.
+
+```text
+Persisted BOUND authorization
+  → verify historical authorization, action, decision and bound record digests
+  → independently reload current authoritative heads in a serialized transaction
+  → evaluate current governance gates against the exact action
+  → compare bound/current references, authority principal and independent basis
+  → check executor/resource context, expiry and replay state
+  → append continuity observation (never a mutation authorization)
+```
+
+The deterministic result precedence is **REJECT > REVALIDATE > HOLD > ESCALATE > VALID**.
+
+| Result | Meaning in this profile |
+|---|---|
+| VALID | Historical integrity checks, all current controls, exact context, time and replay checks pass; no material change. |
+| REVALIDATE | A fresh otherwise acceptable security-relevant state revision changes the bound assumptions (e.g. policy version). A new evaluation and binding are required; no automatic reissue. |
+| HOLD | Required current state or replay/context information is unresolved, unavailable or stale. |
+| ESCALATE | Current risk or another gate requires higher-level judgment. |
+| REJECT | An explicit invalid/revoked condition, integrity or action/context mismatch, expired authorization, or consumed authorization. |
+
+All outcomes are non-executing. The engine resolves all 11 M2 governance dimensions, plus historical proof, action, execution context, temporal validity and replay state. If historical proof cannot be established, the untrusted payload is not used as governance evidence, the result is REJECT and unexamined dimensions explicitly report NOT_EVALUATED. Required authority basis is independently resolved even if the authorization signature remains intact. Current executor identity must match the bound executor; actual HTTP caller authentication is not provided.
+
+A new usable state reference or changed content digest is conservatively material even if the evaluated status is still favorable. Other current-state failures retain their gate outcomes; an unusable head never falls back to its previously valid version. Explicit expired standing/approval/scope are rejected. In the native profile renewed approval binds all exact supporting records. If revalidation is needed, an existing artifact cannot be silently modified or refreshed: the M3 one-authorization-per-action restriction still applies (use a new action instance and new exact approval for a new authorization); safe supersession and renewal are not implemented.
+
+### Continuity record
+
+Each successfully evaluated check is appended to `continuity_checks` with its own generated ID, authorization/decision/action IDs, authorization and action hashes (when verified), UTC evaluation time, local continuity policy identifier, historical-integrity status, context source, bound and observed current state references, 16 ordered dimension results, material changes and reason codes. Current observed references distinguish usable records with content digests from stale/future heads; missing or malformed references may be absent and are explained by gate reasons. Records are distinct observations and are not independent cryptographic attestations.
+
+`VALID` alone has a `valid_until`, the earliest of the authorization expiry, applicable governance freshness/expiry deadlines, and evaluation time + five seconds. This is an advisory horizon, not a guarantee against intervening revocation. **Every result requires commit revalidation**, even a fresh VALID. The five-second ceiling is a profile choice. The service neither consumes an authorization nor executes a payment. Historical rows remain unchanged.
+
+The HTTP route accepts no caller-supplied state, action or executor: the local environment derives a simulated context from the registered action and authoritative executor record. The internal transaction-level service accepts a typed execution context from a future trusted enforcement adapter and compares the exact action, resource and executor. This interface does not itself authenticate the adapter. The wrapper evaluates and records under SQLite BEGIN IMMEDIATE; only M5 can make checking and consequence inseparable. It is unsafe to use an earlier VALID response as permission to mutate.
+
+HTTP 201 indicates creation of a new continuity observation, not permission. Unknown authorization ID returns 404; a nonempty request body returns 422; unavailable integrity configuration or persistence returns 503. The five evaluated results above use the response body's `result` field.
+
+### Run M4's live demonstration
+
+Use a NEW isolated SQLite database. If the path already exists, choose an unused name in both terminals. Do not delete your earlier database. Stop any earlier server running on port 8000.
+
+**Terminal 1**, repository root:
+
+```bash
+source .venv/bin/activate
+export GCP_DATABASE_URL="sqlite:///instance/m4-demo.db"
+export GCP_INTEGRITY_SECRET="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+export GCP_AUTHORIZATION_TTL_SECONDS=120
+python -m uvicorn governance_control_plane.api.app:app --host 127.0.0.1 --port 8000
+```
+
+**Terminal 2**, repository root:
+
+```bash
+source .venv/bin/activate
+python -m governance_control_plane.scenarios.continuity_demo --database-url sqlite:///instance/m4-demo.db
+```
+
+The script drives the actual HTTP endpoints: M4 health, registration, HOLD without state, simulated seeding, ALLOW, BOUND and repeat binding, VALID continuity, then a trusted operator publishes a revoked authority-basis record before the next continuity check. Expected final result: REJECT with AUTHORITY_BASIS_REVOKED, historical integrity still verified, unchanged authorization digest and unconsumed replay record. The demo does not transfer money.
+
+Optional independent scenarios (start the server using a NEW database for each and supply the same database URL to the script): `--case evidence-stale` (HOLD), `--case policy-changed` (REVALIDATE), `--case risk-escalated` (ESCALATE). Each begins with a successful VALID check. The script does not reset existing records. The fixture is simulated operator data, not a verified external registry, and freshness is time-limited; use a fresh database when repeating.
+
+### M4 verification
+
+The test suite covers outcome precedence, independent mandate and delegation revocation, identity, evidence, scope, policy, risk, approval, capability, executor/resource changes, freshness deadlines, missing/future/malformed/non-authoritative state, material and nonmaterial context, historical integrity and linkage, consumed/unresolved replay, persistence/rollback, consecutive checks after revocation, M3 database upgrade, and HTTP contracts. These tests are evidence of the local engine's behavior, not of protection against all execution paths.
+
 ## Evidence and limitations
 
-M1 and M2 regression tests remain. M3 adds tests for exact binding, references and approval, non-ALLOW rejection, stale and changed state, deterministic historical linkage, key and integrity errors, action/resource/executor substitution, the expiry boundary, consumed-state rejection, duplicate/concurrent issuance, rollback, HTTP body injection and persistence. Reproduce with `python -m pytest -q`. Starlette/httpx may still emit the known test-client deprecation warning; it is tracked rather than hidden.
+M1–M3 regression tests remain. M3 adds tests for exact binding, references and approval, non-ALLOW rejection, stale and changed state, deterministic historical linkage, key and integrity errors, action/resource/executor substitution, the expiry boundary, consumed-state rejection, duplicate/concurrent issuance, rollback, HTTP body injection and persistence. Reproduce with `python -m pytest -q`. Starlette/httpx may still emit the known test-client deprecation warning; it is tracked rather than hidden.
 
-This is local first-party implementation evidence for M1–M3, including partial C2–C5 behavior at the binding/static proof level and replay-state groundwork for C6, not complete conformance. The authoritative state is simulated and only trusted in the local operator boundary. There is no real identity/executor authentication, external attestation, root-of-trust proof, distributed freshness, independent tamper-evident decision ledger, continuity, enforcement, atomic consumption with consequence, or route closure. Direct database access and arbitrary trusted Python execution are outside this boundary. Binding adds content digests at issuance; it cannot independently attest historical M2 rows before issuance.
+This is local first-party implementation evidence for M1–M4, including partial C2–C5 behavior at the binding/static proof level, replay-state groundwork for C6, and current-state continuity observations. It does not establish C6 or C8 at an actual protected commit boundary, nor complete conformance. The authoritative state is simulated and only trusted in the local operator boundary. There is no real identity/executor authentication, external attestation, root-of-trust proof, distributed freshness, independent tamper-evident decision ledger, enforcement, atomic consumption with consequence, or route closure. Direct database access and arbitrary trusted Python execution are outside this boundary. Binding adds content digests at issuance; it cannot independently attest historical M2 rows before issuance.
 
-Next: M4 Continuity Engine. Re-establish current authority basis and all applicable state at evaluation time; static authorization verification alone is insufficient.
+Next: M5 enforcement and protected commit. A fresh continuity evaluation must be inseparable from the consequence-bearing boundary, including atomic replay consumption and mutation in the native profile.

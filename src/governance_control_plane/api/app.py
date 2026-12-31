@@ -1,4 +1,4 @@
-"""M3 local API: proposal, admissibility and bounded authorization."""
+"""M4 local API: proposal, admissibility, binding and continuity."""
 from contextlib import asynccontextmanager
 import json
 import os
@@ -11,6 +11,8 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from governance_control_plane.models.action import ActionContract
 from governance_control_plane.models.authorization import ExecutionAuthorization
+from governance_control_plane.models.continuity import ContinuityResult
+from governance_control_plane.services.continuity import evaluate_continuity
 from governance_control_plane.security.integrity import BindingConfig, IntegrityConfigurationError
 from governance_control_plane.services.binding import BindingFailure, bind_decision
 from governance_control_plane.models.governance import Decision
@@ -63,13 +65,13 @@ def create_app(database_url: str | None = None, *, clock: Clock = utc_now, bindi
         finally:
             engine.dispose()
 
-    application = FastAPI(title="Agentic AI Governance Control Plane — M3", version="0.2.0.dev3", lifespan=lifespan)
+    application = FastAPI(title="Agentic AI Governance Control Plane — M4", version="0.2.0.dev4", lifespan=lifespan)
 
     @application.get("/health")
     def health(request: Request):
         with request.app.state.engine.connect() as connection:
             connection.execute(text("SELECT 1"))
-        return {"status": "ok", "milestone": "M3"}
+        return {"status": "ok", "milestone": "M4"}
 
     @application.post("/actions", status_code=201, response_model=ActionRegistration,
                       dependencies=[Depends(reject_ambiguous_json)])
@@ -118,6 +120,23 @@ def create_app(database_url: str | None = None, *, clock: Clock = utc_now, bindi
         if not created:
             response.status_code = 200
         return authorization
+
+    async def reject_continuity_body(request: Request) -> None:
+        if await request.body():
+            raise HTTPException(status_code=422, detail="CONTINUITY_INPUT_MUST_BE_RESOLVED_SERVER_SIDE")
+
+    @application.post("/authorizations/{authorization_id}/continuity", status_code=201,
+                      response_model=ContinuityResult, dependencies=[Depends(reject_continuity_body)])
+    def continuity(authorization_id: str, request: Request):
+        config = request.app.state.binding_config
+        if config is None:
+            raise HTTPException(status_code=503, detail="INTEGRITY_SETUP_FAILURE")
+        try:
+            return evaluate_continuity(request.app.state.engine, authorization_id, config, clock=clock)
+        except BindingFailure as exc:
+            raise HTTPException(status_code=exc.status, detail={"code": exc.code, "reason_codes": exc.reason_codes}) from exc
+        except SQLAlchemyError as exc:
+            raise HTTPException(status_code=503, detail="CONTINUITY_PERSISTENCE_FAILURE") from exc
 
     return application
 

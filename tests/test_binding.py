@@ -382,7 +382,7 @@ def test_http_binding_and_no_execution(runtime):
         assert verify_integrity(auth, CONFIG)
         second = client.post(path)
         assert second.status_code == 200 and second.json() == response.json()
-        assert client.post(f"/authorizations/{auth.authorization_id}/continuity").status_code == 404
+        assert client.post(f"/authorizations/{auth.authorization_id}/continuity").json()["result"] == "VALID"
         assert client.post(f"/authorizations/{auth.authorization_id}/execute").status_code == 404
 
 

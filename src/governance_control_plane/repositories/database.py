@@ -1,4 +1,4 @@
-"""SQLite persistence for M3; no protected business mutation exists yet."""
+"""SQLite persistence for M4; no protected business mutation exists yet."""
 from pathlib import Path
 
 from sqlalchemy import Boolean, ForeignKey, Integer, Text, String, UniqueConstraint, create_engine, event
@@ -56,6 +56,17 @@ class AuthorizationConsumptionRecord(Base):
     # UTC ISO strings; commit-side mutation/atomic consumption belongs to M5.
     consumed_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
     execution_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+
+
+
+class ContinuityRecord(Base):
+    __tablename__ = "continuity_checks"
+    continuity_check_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    authorization_id: Mapped[str] = mapped_column(ForeignKey("authorizations.authorization_id"),
+                                                  nullable=False, index=True)
+    action_id: Mapped[str] = mapped_column(ForeignKey("actions.action_id"), nullable=False, index=True)
+    result: Mapped[str] = mapped_column(String(16), nullable=False)
+    payload_json: Mapped[str] = mapped_column(Text, nullable=False)
 
 
 def create_database(database_url: str) -> Engine:

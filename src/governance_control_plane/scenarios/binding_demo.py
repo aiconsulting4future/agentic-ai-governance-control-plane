@@ -32,8 +32,8 @@ def require(condition, message):
 def run_demo(database_url, port):
     base = f"http://127.0.0.1:{port}"
     status, health = request(base, "/health")
-    require(status == 200 and health.get("milestone") == "M3", "M3 server required")
-    print("1. Health: M3 OK", flush=True)
+    require(status == 200 and health.get("milestone") in ("M3", "M4"), "M3 or M4 server required")
+    print(f"1. Health: {health['milestone']} OK", flush=True)
     status, registration = request(base, "/actions", "POST", bank_transfer_payload())
     require(status in (200, 201) and registration["status"] == "STRUCTURALLY_VALID", "registration failed")
     print("2. Action registered:", registration["action_id"], flush=True)
